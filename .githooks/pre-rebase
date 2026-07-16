@@ -1,0 +1,32 @@
+#!/bin/bash
+#
+# pre-rebase hook — refuses to rewrite the history of a protected branch.
+#
+# Fires for every rebase (interactive or not, including via scripts/tools), so
+# it is a hard backstop against accidentally rebasing main/master/release.
+# Rebasing a feature branch ONTO main is unaffected; only rebasing the protected
+# branch itself is blocked.
+#
+# Args: $1 = upstream the series was forked from, $2 = branch being rebased
+#       (empty when rebasing the current branch).
+
+set -euo pipefail
+
+BRANCH="${2:-}"
+if [ -z "$BRANCH" ]; then
+    BRANCH="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+fi
+
+case "$BRANCH" in
+    main|master|release/*|releases/*)
+        echo "" >&2
+        echo "REBASE BLOCKED: '$BRANCH' is a protected branch." >&2
+        echo "" >&2
+        echo "  Never rewrite the history of main/master/release branches." >&2
+        echo "  Rebase your feature branch onto '$BRANCH' instead, or merge." >&2
+        echo "" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

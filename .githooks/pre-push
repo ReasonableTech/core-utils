@@ -15,6 +15,11 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     range="${remote_sha}..${local_sha}"
   fi
 
+  if ! .githooks/validate-commit-policy --range "$range"; then
+    echo "Push blocked: outgoing commits violate the commit policy." >&2
+    exit 1
+  fi
+
   # Find all files changed in the push range
   changed=$(git diff --name-only "$range")
   if [ -z "$changed" ]; then

@@ -1,0 +1,23 @@
+#!/bin/bash
+# Track message-only amend context without rewriting commit attribution.
+# Humans may bypass local hooks with Git's standard --no-verify behavior.
+
+set -euo pipefail
+
+MESSAGE_FILE="$1"
+MESSAGE_SOURCE="${2:-}"
+SOURCE_COMMIT="${3:-}"
+AMEND_MARKER="$(git rev-parse --git-path commit-policy-amend)"
+PARENT_COMMAND="$(ps -o command= -p "$PPID" 2>/dev/null || true)"
+
+rm -f "$AMEND_MARKER"
+if [ "$MESSAGE_SOURCE" = commit ] && [ -n "$SOURCE_COMMIT" ]; then
+    printf '%s\n%s\n' "$MESSAGE_FILE" "$SOURCE_COMMIT" > "$AMEND_MARKER"
+else
+    case " $PARENT_COMMAND " in
+        *" --amend "*)
+            SOURCE_COMMIT="$(git rev-parse --verify HEAD)"
+            printf '%s\n%s\n' "$MESSAGE_FILE" "$SOURCE_COMMIT" > "$AMEND_MARKER"
+            ;;
+    esac
+fi

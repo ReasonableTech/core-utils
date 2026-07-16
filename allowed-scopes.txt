@@ -1,0 +1,9 @@
+# Published package and release scopes for Core Utils.
+config-typescript
+config-tsup
+config-vitest
+config-eslint
+eslint-config
+config-playwright
+utils
+release

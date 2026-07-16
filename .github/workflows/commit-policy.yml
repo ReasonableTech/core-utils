@@ -1,0 +1,49 @@
+name: Commit policy
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate commit history
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out complete history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify installed policy
+        run: scripts/verify-commit-policy-installation.sh
+
+      - name: Test commit policy behavior
+        run: scripts/test-commit-policy.sh
+
+      - name: Validate commits
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="origin/$BASE_REF"
+          elif [ -n "$EVENT_BEFORE" ] &&
+               [ "$EVENT_BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            base="$EVENT_BEFORE"
+          elif git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            base="HEAD^"
+          else
+            base=""
+          fi
+          if [ -n "$base" ]; then
+            .githooks/validate-commit-policy --range "$base..HEAD"
+          else
+            .githooks/validate-commit-policy --range HEAD
+          fi

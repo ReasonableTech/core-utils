@@ -1,2 +1,17 @@
-#!/bin/sh
-pnpm exec commitlint --edit "$1"
+#!/bin/bash
+# Validate the proposed commit with the same policy used by pre-push and CI.
+
+set -euo pipefail
+
+ROOT="$(git rev-parse --show-toplevel)"
+AMEND_MARKER="$(git rev-parse --git-path commit-policy-amend)"
+if [ -f "$AMEND_MARKER" ]; then
+    marker_message="$(sed -n '1p' "$AMEND_MARKER")"
+    source_commit="$(sed -n '2p' "$AMEND_MARKER")"
+    rm -f "$AMEND_MARKER"
+    if [ "$marker_message" = "$1" ] && [ -n "$source_commit" ]; then
+        exec "$ROOT/.githooks/validate-commit-policy" \
+            --amend-message-file "$1" "$source_commit"
+    fi
+fi
+exec "$ROOT/.githooks/validate-commit-policy" --message-file "$1"

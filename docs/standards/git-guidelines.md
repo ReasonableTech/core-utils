@@ -123,11 +123,13 @@ feat(wrong-scope): something
 # Error: scope must be one of [config-typescript, config-tsup, ...]
 ```
 
-**Bypass** (not recommended):
+**Human bypass** (not available to agents):
 
 ```bash
-git commit --no-verify -m "feat(wrong): bypass validation"
+git commit --no-verify -F "$message_file"
 ```
+
+CI still validates the introduced range before integration.
 
 See `commitlint.config.js` for the complete list of valid scopes.
 
@@ -150,7 +152,8 @@ See `commitlint.config.js` for the complete list of valid scopes.
 - `git reset --hard` — destroys work permanently
 - `git push --force` — destroys commit history
 - `git commit -a` — commits without proper review
-- **`git commit --no-verify`** — bypasses critical quality enforcement
+- **Agent use of `git commit --no-verify`** — bypasses critical quality
+  enforcement. Humans retain Git's local recovery escape hatch.
 - **Dropping failing files after hooks fail** instead of fixing the issues
 - **Commit titles mentioning phases**
 

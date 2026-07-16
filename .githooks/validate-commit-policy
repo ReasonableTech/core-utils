@@ -1,0 +1,437 @@
+#!/bin/bash
+# Validate one commit message, one commit, or every commit in a range against
+# ReasonableTech's repository-wide commit contract.
+
+set -euo pipefail
+
+ALLOWED_TYPES="feat fix docs refactor test chore perf"
+MAX_TITLE_LENGTH=72
+MAX_BODY_LINE_LENGTH=72
+TRAILER_PATTERN='^([Cc]o-[Aa]uthored-[Bb]y|Signed-off-by|Reviewed-by|Acked-by|Claude-Session|BREAKING CHANGE): |^(Fixes|Closes|Related to) #'
+
+block() {
+    echo "" >&2
+    echo "COMMIT BLOCKED: $1" >&2
+    shift
+    while [ "$#" -gt 0 ]; do echo "  $1" >&2; shift; done
+    echo "" >&2
+    return 1
+}
+
+repo_root() {
+    git rev-parse --show-toplevel 2>/dev/null || {
+        echo "COMMIT BLOCKED: not inside a Git repository" >&2
+        return 1
+    }
+}
+
+matches_patterns() {
+    local candidate="$1" patterns="$2" pattern remaining
+    remaining="$patterns"
+    while [ -n "$remaining" ]; do
+        pattern="${remaining%%,*}"
+        case "$candidate" in $pattern) return 0 ;; esac
+        if [ "$remaining" = "$pattern" ]; then break; fi
+        remaining="${remaining#*,}"
+    done
+    return 1
+}
+
+scope_patterns() {
+    local config="$1" wanted="$2"
+    awk -F: -v scope="$wanted" '$1 == scope { sub(/^[^:]*:/, ""); print; exit }' "$config"
+}
+
+path_is_neutral() {
+    local config="$1" candidate="$2" patterns
+    patterns="$(scope_patterns "$config" neutral)"
+    [ -n "$patterns" ] && matches_patterns "$candidate" "$patterns"
+}
+
+scope_covers_paths() {
+    local config="$1" wanted="$2" paths_file="$3" patterns candidate saw=0
+    patterns="$(scope_patterns "$config" "$wanted")"
+    [ -n "$patterns" ] || return 1
+    while IFS= read -r candidate || [ -n "$candidate" ]; do
+        [ -n "$candidate" ] || continue
+        path_is_neutral "$config" "$candidate" && continue
+        saw=1
+        matches_patterns "$candidate" "$patterns" || return 1
+    done < "$paths_file"
+    [ "$saw" -eq 1 ]
+}
+
+validate_scope() {
+    local root="$1" scope="$2" paths_file="$3"
+    local scopes_file="$root/allowed-scopes.txt"
+    local config="$root/commit-scopes.conf"
+    local candidate
+
+    if [ -n "$scope" ] && [ -f "$scopes_file" ]; then
+        if ! grep -v '^[[:space:]]*#' "$scopes_file" \
+            | sed 's/[[:space:]]//g' | grep -qx "$scope"; then
+            block "Unknown commit scope '$scope'" \
+                "Use a scope declared in allowed-scopes.txt."
+            return 1
+        fi
+    fi
+
+    [ -s "$paths_file" ] || return 0
+    [ -f "$config" ] || return 0
+
+    if [ -n "$scope" ]; then
+        if ! scope_covers_paths "$config" "$scope" "$paths_file"; then
+            block "Scope '$scope' does not own the changed paths" \
+                "Use the shared product or package scope declared in commit-scopes.conf."
+            return 1
+        fi
+        return 0
+    fi
+
+    while IFS=: read -r candidate _patterns || [ -n "$candidate" ]; do
+        case "$candidate" in ''|'#'*|neutral) continue ;; esac
+        if scope_covers_paths "$config" "$candidate" "$paths_file"; then
+            block "Commit omits the clear '$candidate' scope" \
+                "Use type($candidate): description for these paths."
+            return 1
+        fi
+    done < "$config"
+}
+
+validate_initialisms() {
+    local text_file="$1" term prose_file
+    prose_file="$(mktemp -t commit-policy-prose.XXXXXX)"
+    sed -E 's/[[:alnum:]_.\/-]*[_\.\/-][[:alnum:]_.\/-]*//g' \
+        "$text_file" > "$prose_file"
+    for term in api cli sdk jwt url uri html css ssr ssg oauth redis \
+        postgresql websocket typescript javascript; do
+        if grep -Eiq "(^|[^[:alnum:]])${term}([^[:alnum:]]|$)" "$prose_file" &&
+           grep -Eq "(^|[^[:alnum:]])${term}([^[:alnum:]]|$)" "$prose_file"; then
+            rm -f "$prose_file"
+            block "Technology names and initialisms must retain canonical capitalization" \
+                "Found lowercase '$term' in the description or body."
+            return 1
+        fi
+    done
+    rm -f "$prose_file"
+}
+
+validate_message() (
+    local root="$1" message_file="$2" paths_file="$3"
+    local clean first type scope line2_nonblank has_body overlong analysis desc_file
+
+    clean="$(mktemp -t commit-policy-message.XXXXXX)"
+    desc_file="$(mktemp -t commit-policy-text.XXXXXX)"
+    trap 'rm -f "${clean:-}" "${desc_file:-}"' EXIT
+    grep -v '^#' "$message_file" > "$clean" || true
+    first="$(head -1 "$clean")"
+
+    [ -n "$first" ] || { block "Commit message is empty"; return 1; }
+    case "$first" in Merge\ *) block "Merge commits are not allowed; rebase and use a linear history"; return 1 ;; esac
+    [ "${#first}" -le "$MAX_TITLE_LENGTH" ] || {
+        block "Commit title exceeds $MAX_TITLE_LENGTH characters" "$first"
+        return 1
+    }
+    if ! printf '%s' "$first" | grep -qE '^[a-z]+(\([a-z0-9._-]+\))?!?: .+'; then
+        block "Invalid commit message format" \
+            "Expected: type(scope): Brief description"
+        return 1
+    fi
+
+    type="$(printf '%s' "$first" | sed -n 's/^\([a-z][a-z]*\).*/\1/p')"
+    case " $ALLOWED_TYPES " in
+        *" $type "*) : ;;
+        *) block "Unknown commit type '$type'" "Valid types: $ALLOWED_TYPES"; return 1 ;;
+    esac
+    scope="$(printf '%s' "$first" | sed -n 's/^[a-z][a-z]*(\([a-z0-9._-]*\))!*: .*/\1/p')"
+
+    analysis="$(awk -v maxlen="$MAX_BODY_LINE_LENGTH" -v trailers="$TRAILER_PATTERN" '
+        BEGIN { has_body = 0; line2_nonblank = 0; overlong = "" }
+        NR == 2 { if ($0 != "") line2_nonblank = 1 }
+        NR >= 3 {
+            is_trailer = ($0 ~ trailers)
+            if ($0 != "" && !is_trailer) {
+                has_body = 1
+                if (length($0) > maxlen && overlong == "") overlong = $0
+            }
+        }
+        END { printf "%d\t%d\t%s", has_body, line2_nonblank, overlong }
+    ' "$clean")"
+    has_body="$(printf '%s' "$analysis" | cut -f1)"
+    line2_nonblank="$(printf '%s' "$analysis" | cut -f2)"
+    overlong="$(printf '%s' "$analysis" | cut -f3-)"
+
+    [ "$line2_nonblank" = "0" ] || {
+        block "Missing blank line after the subject"
+        return 1
+    }
+    [ "$has_body" = "1" ] || {
+        block "Every commit requires an explanatory body" \
+            "Trailers do not count as body text."
+        return 1
+    }
+    [ -z "$overlong" ] || {
+        block "Body line exceeds $MAX_BODY_LINE_LENGTH characters" "$overlong"
+        return 1
+    }
+    grep -Eiq '^Co-authored-by: .+ <[^ <>]+@[^ <>]+>$' "$clean" || {
+        block "Commit attribution is missing or noncanonical" \
+            "Use: Co-authored-by: Name <email>"
+        return 1
+    }
+
+    if printf '%s\n' "$first" | grep -Eiq \
+        '(^|: )(wip|fixup|squash)|reconcil(e|es|ed|ing) already integrated|phase[[:space:]]+[0-9]'; then
+        block "Commit message describes temporary or reconciliation work" \
+            "Rewrite the history around a coherent, independently revertible outcome."
+        return 1
+    fi
+
+    printf '%s\n' "${first#*: }" > "$desc_file"
+    awk -v trailers="$TRAILER_PATTERN" 'NR >= 3 && $0 !~ trailers { print }' "$clean" >> "$desc_file"
+    validate_initialisms "$desc_file" || return 1
+    validate_scope "$root" "$scope" "$paths_file" || return 1
+
+)
+
+paths_for_commit() {
+    git diff-tree --root --no-commit-id --name-only -r "$1"
+}
+
+validate_commit() {
+    local root="$1" commit="$2" message paths parents
+    git cat-file -e "$commit^{commit}" 2>/dev/null || {
+        block "Unknown commit '$commit'"
+        return 1
+    }
+    parents="$(git rev-list --parents -n 1 "$commit" | awk '{ print NF - 1 }')"
+    [ "$parents" -le 1 ] || {
+        block "Merge commits are not allowed" "Commit: $commit"
+        return 1
+    }
+    message="$(mktemp -t commit-policy-commit.XXXXXX)"
+    paths="$(mktemp -t commit-policy-paths.XXXXXX)"
+    git show -s --format=%B "$commit" > "$message"
+    paths_for_commit "$commit" > "$paths"
+    if [ ! -s "$paths" ]; then
+        rm -f "$message" "$paths"
+        block "Empty commits are not allowed" "Commit: $commit"
+        return 1
+    fi
+    if ! validate_message "$root" "$message" "$paths"; then
+        echo "  Commit: $(git rev-parse --short "$commit")" >&2
+        rm -f "$message" "$paths"
+        return 1
+    fi
+    rm -f "$message" "$paths"
+}
+
+commit_scope() {
+    git show -s --format=%s "$1" \
+        | sed -n 's/^[a-z][a-z]*(\([a-z0-9._-]*\))!*: .*/\1/p'
+}
+
+commit_is_micro() {
+    local root="$1" commit="$2" config="$1/commit-scopes.conf"
+    local candidate path_count=0 line_count
+    while IFS= read -r candidate || [ -n "$candidate" ]; do
+        [ -n "$candidate" ] || continue
+        if [ ! -f "$config" ] || ! path_is_neutral "$config" "$candidate"; then
+            path_count=$((path_count + 1))
+        fi
+    done <<EOF
+$(paths_for_commit "$commit")
+EOF
+    [ "$path_count" -le 4 ] || return 1
+
+    line_count="$(git show --format= --numstat --no-renames "$commit" | awk '
+        BEGIN { total = 0 }
+        $1 == "-" || $2 == "-" { total = 31; exit }
+        { total += $1 + $2 }
+        END { print total }
+    ')"
+    [ "$line_count" -le 30 ]
+}
+
+path_stem() {
+    basename "$1" | sed -E \
+        -e 's/\.[^.]+$//' \
+        -e 's/\.(test|spec)$//'
+}
+
+path_is_test() {
+    case "$1" in
+        */test/*|*/tests/*|*Tests/*|*.test.*|*.spec.*|*_test.*|*Test.*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+path_is_docs() {
+    case "$1" in
+        docs/*|*/docs/*|*.md|*.mdx|Documentation/*|*/Documentation/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+fragment_evidence() {
+    local left="$1" right="$2" left_scope right_scope left_paths right_paths
+    local left_path right_path left_stem right_stem
+    left_scope="$(commit_scope "$left")"
+    right_scope="$(commit_scope "$right")"
+    [ -n "$left_scope" ] && [ "$left_scope" = "$right_scope" ] || return 1
+
+    left_paths="$(mktemp -t commit-policy-left-paths.XXXXXX)"
+    right_paths="$(mktemp -t commit-policy-right-paths.XXXXXX)"
+    paths_for_commit "$left" | sort -u > "$left_paths"
+    paths_for_commit "$right" | sort -u > "$right_paths"
+
+    left_path="$(comm -12 "$left_paths" "$right_paths" | head -1)"
+    if [ -n "$left_path" ]; then
+        rm -f "$left_paths" "$right_paths"
+        printf 'overlapping path %s\n' "$left_path"
+        return 0
+    fi
+
+    while IFS= read -r left_path || [ -n "$left_path" ]; do
+        [ -n "$left_path" ] || continue
+        left_stem="$(path_stem "$left_path")"
+        while IFS= read -r right_path || [ -n "$right_path" ]; do
+            [ -n "$right_path" ] || continue
+            right_stem="$(path_stem "$right_path")"
+            [ "$left_stem" = "$right_stem" ] || continue
+            if path_is_test "$left_path" || path_is_test "$right_path"; then
+                if ! path_is_test "$left_path" || ! path_is_test "$right_path"; then
+                    rm -f "$left_paths" "$right_paths"
+                    printf 'implementation and test paths share stem %s\n' "$left_stem"
+                    return 0
+                fi
+            fi
+            if path_is_docs "$left_path" || path_is_docs "$right_path"; then
+                if ! path_is_docs "$left_path" || ! path_is_docs "$right_path"; then
+                    rm -f "$left_paths" "$right_paths"
+                    printf 'implementation and documentation paths share stem %s\n' "$left_stem"
+                    return 0
+                fi
+            fi
+        done < "$right_paths"
+    done < "$left_paths"
+
+    if grep -Eq '(^|/)(\.changeset/|CHANGELOG)|changelog|\.lock$' "$left_paths" &&
+       grep -Evq '(^|/)(\.changeset/|CHANGELOG)|changelog|\.lock$' "$right_paths"; then
+        rm -f "$left_paths" "$right_paths"
+        printf 'release metadata is separated from its scoped change\n'
+        return 0
+    fi
+    if grep -Eq '(^|/)(\.changeset/|CHANGELOG)|changelog|\.lock$' "$right_paths" &&
+       grep -Evq '(^|/)(\.changeset/|CHANGELOG)|changelog|\.lock$' "$left_paths"; then
+        rm -f "$left_paths" "$right_paths"
+        printf 'release metadata is separated from its scoped change\n'
+        return 0
+    fi
+
+    if grep -Eiq 'catalog|registry|allowed-scopes\.txt|commit-scopes\.conf' "$left_paths" &&
+       grep -Eiq 'catalog|registry|allowed-scopes\.txt|commit-scopes\.conf' "$right_paths"; then
+        rm -f "$left_paths" "$right_paths"
+        printf 'repeated catalog changes share scope %s\n' "$left_scope"
+        return 0
+    fi
+
+    rm -f "$left_paths" "$right_paths"
+    return 1
+}
+
+validate_fragmentation() {
+    local root="$1" range="$2" previous='' commit evidence failed=0
+    for commit in $(git rev-list --reverse "$range"); do
+        if [ -n "$previous" ] &&
+           commit_is_micro "$root" "$previous" &&
+           commit_is_micro "$root" "$commit"; then
+            if evidence="$(fragment_evidence "$previous" "$commit")"; then
+                block "Fragmented outcome detected" \
+                    "Commits: $(git rev-parse --short "$previous") and $(git rev-parse --short "$commit")" \
+                    "Evidence: $evidence" \
+                    "Combine the complete independently revertible outcome."
+                failed=1
+            fi
+        fi
+        previous="$commit"
+    done
+    [ "$failed" -eq 0 ]
+}
+
+main() {
+    [ "$#" -ge 2 ] && [ "$#" -le 3 ] || {
+        echo "Usage: $0 --message-file FILE | --amend-message-file FILE SHA | --commit SHA | --range BASE..HEAD" >&2
+        return 2
+    }
+    local mode="$1" value="$2" root paths commit pid merge_head failed=0 jobs
+    local -a pids=()
+    root="$(repo_root)"
+    case "$mode" in
+        --message-file)
+            [ "$#" -eq 2 ] || return 2
+            [ -f "$value" ] || { block "Commit message file not found" "$value"; return 1; }
+            merge_head="$(git rev-parse --git-path MERGE_HEAD)"
+            if [ -f "$merge_head" ]; then
+                block "Merge commits are not allowed; rebase and use a linear history"
+                return 1
+            fi
+            paths="$(mktemp -t commit-policy-paths.XXXXXX)"
+            git diff --cached --name-only --diff-filter=ACMRD > "$paths"
+            if [ ! -s "$paths" ]; then
+                rm -f "$paths"
+                block "Empty commits are not allowed"
+                return 1
+            fi
+            validate_message "$root" "$value" "$paths"
+            rm -f "$paths"
+            ;;
+        --amend-message-file)
+            [ "$#" -eq 3 ] || return 2
+            commit="$3"
+            [ -f "$value" ] || { block "Commit message file not found" "$value"; return 1; }
+            git cat-file -e "$commit^{commit}" 2>/dev/null || {
+                block "Unknown amended commit '$commit'"
+                return 1
+            }
+            paths="$(mktemp -t commit-policy-paths.XXXXXX)"
+            if git rev-parse --verify "$commit^" >/dev/null 2>&1; then
+                git diff --cached --name-only --diff-filter=ACMRD "$commit^" > "$paths"
+            else
+                paths_for_commit "$commit" > "$paths"
+                git diff --cached --name-only --diff-filter=ACMRD >> "$paths"
+                sort -u "$paths" -o "$paths"
+            fi
+            if [ ! -s "$paths" ]; then
+                rm -f "$paths"
+                block "Empty commits are not allowed"
+                return 1
+            fi
+            validate_message "$root" "$value" "$paths"
+            rm -f "$paths"
+            ;;
+        --commit) validate_commit "$root" "$value" ;;
+        --range)
+            jobs="${COMMIT_POLICY_JOBS:-8}"
+            case "$jobs" in *[!0-9]*|0) jobs=8 ;; esac
+            for commit in $(git rev-list --reverse "$value"); do
+                "$0" --commit "$commit" &
+                pids+=("$!")
+                if [ "${#pids[@]}" -ge "$jobs" ]; then
+                    for pid in "${pids[@]}"; do
+                        wait "$pid" || failed=1
+                    done
+                    pids=()
+                fi
+            done
+            for pid in "${pids[@]}"; do
+                wait "$pid" || failed=1
+            done
+            [ "$failed" -eq 0 ] || return 1
+            validate_fragmentation "$root" "$value"
+            ;;
+        *) echo "Unknown mode: $mode" >&2; return 2 ;;
+    esac
+}
+
+main "$@"
