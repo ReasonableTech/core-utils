@@ -5,7 +5,12 @@ set -euo pipefail
 
 SOURCE_ROOT="$(git rev-parse --show-toplevel)"
 SOURCE_VALIDATOR="${1:-$SOURCE_ROOT/.githooks/validate-commit-policy}"
-SOURCE_REPOSITORY="$(basename "$SOURCE_ROOT")"
+# Name the repository from its remote, not its directory. Inside a worktree the
+# directory is named after the branch, which would leave the scope catalog below
+# with no case to match.
+SOURCE_REPOSITORY="$(git -C "$SOURCE_ROOT" config --get remote.origin.url 2>/dev/null || true)"
+SOURCE_REPOSITORY="$(basename "${SOURCE_REPOSITORY:-$SOURCE_ROOT}")"
+SOURCE_REPOSITORY="${SOURCE_REPOSITORY%.git}"
 SOURCE_REPOSITORY="${SOURCE_REPOSITORY%-commit-policy-v2}"
 PASSED=0
 FAILED=0
@@ -81,6 +86,12 @@ run_validator() {
     local repo="$1"
     shift
     (cd "$repo" && .githooks/validate-commit-policy "$@")
+}
+
+run_validator_with_jobs() {
+    local repo="$1" jobs="$2"
+    shift 2
+    (cd "$repo" && COMMIT_POLICY_JOBS="$jobs" .githooks/validate-commit-policy "$@")
 }
 
 expect_status() {
@@ -428,6 +439,22 @@ test_repository_scope_catalog() {
         run_validator "$repo" --message-file "$message"
 }
 
+test_full_batch_range() {
+    local repo base
+    repo="$(new_repo full-batch)"
+    base="$(git -C "$repo" rev-parse HEAD)"
+    commit_path "$repo" src/alpha/parser.ts 'parser' \
+        'fix(alpha): Bound parser retries' \
+        'Prevent malformed payloads from retrying indefinitely.'
+    commit_path "$repo" src/beta/cache.ts 'cache' \
+        'fix(beta): Honor cache expiry' \
+        'Prevent stale Beta values from surviving their configured TTL.'
+    # Two commits with a job limit of two fill the last batch exactly, which
+    # leaves no process to wait on after the loop.
+    expect_status 'a range that fills its last batch exactly passes' 0 \
+        run_validator_with_jobs "$repo" 2 --range "$base..HEAD"
+}
+
 test_message_contract
 test_scope_contract
 test_prepare_does_not_invent_attribution
@@ -437,6 +464,7 @@ test_committed_merge_guard
 test_fragmented_overlap
 test_fragmented_code_and_test
 test_independent_small_commits
+test_full_batch_range
 test_install_enables_linear_updates
 if [ "$SOURCE_REPOSITORY" = lovelace ]; then
     test_product_scope_ownership

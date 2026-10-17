@@ -424,7 +424,10 @@ main() {
                     pids=()
                 fi
             done
-            for pid in "${pids[@]}"; do
+            # bash 3.2 treats "${pids[@]}" on an empty array as unset under
+            # `set -u`, and the batch above empties it whenever the commit count
+            # is a multiple of the job limit.
+            for pid in ${pids[@]+"${pids[@]}"}; do
                 wait "$pid" || failed=1
             done
             [ "$failed" -eq 0 ] || return 1
