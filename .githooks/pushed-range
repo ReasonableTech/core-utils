@@ -1,0 +1,98 @@
+#!/bin/bash
+#
+# pushed-range — tells a pre-push hook which commits to check.
+#
+# Usage: pushed-range [REMOTE [URL]] < the lines Git gives a pre-push hook
+#
+# Prints the commit to compare HEAD against, so the commits to check are the
+# ones after it. Prints nothing when the push needs no checks. Fails when the
+# push sends a commit that isn't checked out, because the checks read the
+# checked-out files and would pass or fail for the wrong commit.
+
+set -euo pipefail
+
+REMOTE="${1:-origin}"
+HEAD_COMMIT="$(git rev-parse --verify -q 'HEAD^{commit}' || true)"
+
+# A push to a URL has no tracking branches of its own, so origin's stand in.
+# Local main never does, because it can hold commits nobody has checked.
+MAIN="$(git rev-parse --verify -q "refs/remotes/$REMOTE/main^{commit}" ||
+    git rev-parse --verify -q 'refs/remotes/origin/main^{commit}' || true)"
+
+is_ancestor() { git merge-base --is-ancestor "$1" "$2"; }
+
+# Prints the base for a destination that holds commit $1, or is new when $1 is
+# empty. A branch that was rebased onto main, or merged it, is compared with
+# main: its old commit would count everything main gained as outgoing.
+base_for() {
+    local published="$1" fork=""
+    [ -z "$MAIN" ] || fork="$(git merge-base "$HEAD_COMMIT" "$MAIN" || true)"
+    if [ -n "$published" ] && { [ -z "$fork" ] ||
+        { is_ancestor "$published" "$HEAD_COMMIT" && is_ancestor "$fork" "$published"; }; }; then
+        echo "$published"
+    elif [ -n "$MAIN" ]; then
+        echo "$MAIN"
+    else
+        echo "pre-push: the remote has no main yet, so every commit but the first is checked." >&2
+        git rev-list --max-parents=0 "$HEAD_COMMIT" | tail -n 1
+    fi
+}
+
+is_on_remote() {
+    [ -n "$(git for-each-ref --count=1 --contains "$1" "refs/remotes/$REMOTE/")" ]
+}
+
+finish() {
+    if [ -z "$1" ] || [ "$(git rev-list --count "$1..$HEAD_COMMIT")" -eq 0 ]; then
+        echo "pre-push: this push sends no new commits, so there is nothing to check." >&2
+    else
+        echo "$1"
+    fi
+    exit 0
+}
+
+PUSHED=""
+[ -t 0 ] || PUSHED="$(cat)"
+if [ -z "$PUSHED" ]; then
+    # Somebody ran the hook by hand, or Git had nothing to send.
+    BASE="$(base_for "$(git rev-parse --verify -q '@{u}^{commit}' || true)")"
+    finish "$BASE"
+fi
+
+BASE=""
+NOT_CHECKED_OUT=()
+while read -r local_ref local_id remote_ref remote_id; do
+    # Git writes an ID of only zeros for a side that doesn't exist.
+    case "$local_id" in *[!0]*) ;; *) continue ;; esac
+    commit="$(git rev-parse --verify -q "$local_id^{commit}" || true)"
+
+    case "$remote_ref" in
+        refs/tags/*) [ -z "$commit" ] || ! is_on_remote "$commit" || continue ;;
+    esac
+    if [ -z "$commit" ] || [ "$commit" != "$HEAD_COMMIT" ]; then
+        name="${local_ref#refs/heads/}"
+        NOT_CHECKED_OUT+=("${name#refs/tags/} ($(git rev-parse --short "$local_id"))")
+        continue
+    fi
+
+    published="$(git rev-parse --verify -q "$remote_id^{commit}" || true)"
+    ref_base="$(base_for "$published")"
+    # One set of checks has to cover every destination.
+    if [ -z "$BASE" ]; then
+        BASE="$ref_base"
+    else
+        BASE="$(git merge-base "$BASE" "$ref_base")"
+    fi
+done <<< "$PUSHED"
+
+if [ "${#NOT_CHECKED_OUT[@]}" -gt 0 ]; then
+    {
+        echo "Push blocked: the push checks test the checked-out commit, and this push sends others:"
+        printf '  %s\n' "${NOT_CHECKED_OUT[@]}"
+        echo "Check out each branch and push it by itself. Push a tag after the branch that holds its commit."
+        echo "Nothing was pushed."
+    } >&2
+    exit 1
+fi
+
+finish "$BASE"

@@ -88,7 +88,7 @@ The lint-staged configuration is defined in the root `package.json`:
 
 Runs automatically before pushing to a remote. The hook:
 
-1. Determines the range of commits being pushed (compared to the remote ref)
+1. Stops if the push sends a commit that isn't checked out, because the tests run on the checked-out files. Push each branch by itself. Otherwise, finds the commits the destination doesn't have yet (`.githooks/pushed-range`)
 2. Finds all files changed across those commits
 3. Detects which packages are affected
 4. Runs `pnpm --filter=<pkg> test` for each affected package
