@@ -1,6 +1,12 @@
 {
-  "$schema": "https://turbo.build/schema.json",
-  "globalDependencies": [".env", ".env.local"],
+  "$schema": "https://turborepo.dev/schema.json",
+  "remoteCache": {
+    "apiUrl": "https://turbo-cache.uselovelace.com",
+    "teamSlug": "core-utils",
+    "enabled": true,
+    "signature": true,
+    "uploadTimeout": 120
+  },
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
