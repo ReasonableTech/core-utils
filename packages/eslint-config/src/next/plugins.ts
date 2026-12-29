@@ -123,13 +123,15 @@ export const createReactPluginForNextjs = (): Linter.Config[] => {
  * @param projectDir - The project directory for configuration context
  * @returns Object containing Next.js configs and whether fallback is needed
  */
-export const createNextjsPluginConfig = (
-  projectDir: string,
-): {
+export interface NextjsPluginConfigResult {
   nextConfigs: Linter.Config[];
   fallbackConfigs: Linter.Config[];
   usesFallback: boolean;
-} => {
+}
+
+export const createNextjsPluginConfig = (
+  projectDir: string,
+): NextjsPluginConfigResult => {
   const nextConfigs = loadNextjsConfigs(projectDir);
   const usesFallback = nextConfigs.length === 0;
 

@@ -62,9 +62,7 @@ import { createNoTypeofInExpectRules } from "./custom-rules/test-quality.js";
  * ];
  * ```
  */
-export function createTypeAwareBaseConfig(
-  projectDir: string,
-): Linter.Config[] {
+export function createTypeAwareBaseConfig(projectDir: string): Linter.Config[] {
   return defineConfig(
     js.configs.recommended,
     eslintConfigPrettier,
@@ -88,6 +86,7 @@ export function createTypeAwareBaseConfig(
         // incompatible with @eslint/core's Plugin type used by defineConfig().
         // The plugin works correctly at runtime; this is purely a type mismatch
         // between the two type ecosystems.
+        // eslint-disable-next-line @reasonabletech/no-double-type-assertion -- typescript-eslint RuleModule differs structurally from ESLint Plugin
         "@reasonabletech": reasonableTechPlugin as unknown as Record<
           string,
           unknown
@@ -118,7 +117,14 @@ export function createTypeAwareBaseConfig(
         "**/tests/**/*.ts",
         "**/tests/**/*.tsx",
       ],
-      rules: createNoTypeofInExpectRules(),
+      rules: {
+        ...createNoTypeofInExpectRules(),
+        "@reasonabletech/no-inline-object-types": "off",
+        "@reasonabletech/no-untyped-options-bag": "off",
+        "@reasonabletech/no-double-type-assertion": "off",
+        "@reasonabletech/no-promise-unknown": "off",
+        "@reasonabletech/require-eslint-disable-reason": "off",
+      },
     },
   ) as Linter.Config[];
 }

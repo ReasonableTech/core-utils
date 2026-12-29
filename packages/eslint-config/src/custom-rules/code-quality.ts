@@ -12,6 +12,17 @@ import {
 } from "@typescript-eslint/utils";
 import type { Linter } from "eslint";
 import { mergeRuleConfigurations } from "./utils.js";
+import {
+  createMixedAsyncPatternsRules,
+  createRequireDisableReasonRules,
+} from "./strict-code-quality.js";
+
+export {
+  noMixedAsyncPatternsRule,
+  requireEslintDisableReasonRule,
+  createMixedAsyncPatternsRules,
+  createRequireDisableReasonRules,
+} from "./strict-code-quality.js";
 
 /**
  * Configuration options for linter disabling detection
@@ -363,8 +374,15 @@ export function createAsyncPatternRules(
 export function createCodeQualityRules(): Linter.RulesRecord {
   const barrelExportRules = createBarrelExportRules();
   const asyncPatternRules = createAsyncPatternRules();
+  const mixedAsyncRules = createMixedAsyncPatternsRules();
+  const disableReasonRules = createRequireDisableReasonRules();
 
-  return mergeRuleConfigurations(barrelExportRules, asyncPatternRules);
+  return mergeRuleConfigurations(
+    barrelExportRules,
+    asyncPatternRules,
+    mixedAsyncRules,
+    disableReasonRules,
+  );
 }
 
 /**

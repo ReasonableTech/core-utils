@@ -44,7 +44,82 @@ const MESSAGE_STRING_METHODS = new Set([
   "startsWith",
   "endsWith",
   "match",
+  "indexOf",
+  "search",
 ]);
+
+/** String transform methods commonly used to bypass `.message` checks. */
+const STRING_TRANSFORM_METHODS = new Set([
+  "toLowerCase",
+  "toUpperCase",
+  "trim",
+  "trimStart",
+  "trimEnd",
+  "normalize",
+  "slice",
+  "substring",
+  "replace",
+  "replaceAll",
+]);
+
+/**
+ * Determine whether an AST node is a direct `.message` member access.
+ * @param node Candidate AST node.
+ * @returns True for non-computed `.message` accesses.
+ */
+function isMessageMember(node: TSESTree.Node | null | undefined): boolean {
+  return (
+    node?.type === AST_NODE_TYPES.MemberExpression &&
+    !node.computed &&
+    node.property.type === AST_NODE_TYPES.Identifier &&
+    node.property.name === "message"
+  );
+}
+
+/**
+ * Determine whether an AST node is a string transform chain rooted at `.message`.
+ * @param node Candidate AST node.
+ * @returns True for chains like `err.message.toLowerCase().trim()`.
+ */
+function isMessageTransformChain(
+  node: TSESTree.Node | null | undefined,
+): boolean {
+  if (
+    node?.type !== AST_NODE_TYPES.CallExpression ||
+    node.callee.type !== AST_NODE_TYPES.MemberExpression ||
+    node.callee.computed ||
+    node.callee.property.type !== AST_NODE_TYPES.Identifier ||
+    !STRING_TRANSFORM_METHODS.has(node.callee.property.name)
+  ) {
+    return false;
+  }
+  const receiver = node.callee.object;
+  return isMessageMember(receiver) || isMessageTransformChain(receiver);
+}
+
+/**
+ * Determine whether an AST node reads `.message` text directly or via transforms.
+ * @param node Candidate AST node.
+ * @returns True when inspecting `.message` text.
+ */
+function isMessageValue(node: TSESTree.Node | null | undefined): boolean {
+  return isMessageMember(node) || isMessageTransformChain(node);
+}
+
+/**
+ * Determine whether an AST node is a string literal or template literal.
+ * @param node Candidate AST node.
+ * @returns True for string literals and template literals.
+ */
+function isStringLiteralOrTemplate(
+  node: TSESTree.Node | null | undefined,
+): boolean {
+  return (
+    node != null &&
+    ((node.type === AST_NODE_TYPES.Literal && typeof node.value === "string") ||
+      node.type === AST_NODE_TYPES.TemplateLiteral)
+  );
+}
 
 /**
  * Custom ESLint rule that prevents parsing error messages with string methods
@@ -80,23 +155,13 @@ export const noErrorMessageParsingRule = ESLintUtils.RuleCreator(
   },
   defaultOptions: [],
   create(context) {
-    /**
-     * Checks if a MemberExpression's object ends with `.message`
-     * (i.e. `<something>.message`).
-     * @param node The member expression node to check
-     * @returns Whether the node accesses a `.message` property
-     */
-    function isMessageAccess(node: TSESTree.MemberExpression): boolean {
-      return (
-        node.property.type === AST_NODE_TYPES.Identifier &&
-        node.property.name === "message"
-      );
-    }
-
     return {
-      // Detect: error.message.includes/startsWith/endsWith/match(...)
+      // Detect: error.message(.transform())*.includes/startsWith/endsWith/match/indexOf/search(...)
       CallExpression(node: TSESTree.CallExpression): void {
-        if (node.callee.type !== AST_NODE_TYPES.MemberExpression) {
+        if (
+          node.callee.type !== AST_NODE_TYPES.MemberExpression ||
+          node.callee.computed
+        ) {
           return;
         }
 
@@ -110,11 +175,9 @@ export const noErrorMessageParsingRule = ESLintUtils.RuleCreator(
           return;
         }
 
-        // Case 1: error.message.<method>(...)
         if (
           MESSAGE_STRING_METHODS.has(methodName) &&
-          callee.object.type === AST_NODE_TYPES.MemberExpression &&
-          isMessageAccess(callee.object)
+          isMessageValue(callee.object)
         ) {
           context.report({
             node,
@@ -124,29 +187,41 @@ export const noErrorMessageParsingRule = ESLintUtils.RuleCreator(
           return;
         }
 
-        // Case 2: /regex/.test(error.message) — callee is regex.test,
-        // and the first argument is a `.message` member expression
         if (
           methodName === "test" &&
           node.arguments.length > 0 &&
-          node.arguments[0].type === AST_NODE_TYPES.MemberExpression &&
-          isMessageAccess(node.arguments[0])
+          isMessageValue(node.arguments[0])
         ) {
           context.report({ node, messageId: "regexTest" });
         }
       },
 
-      // Detect: error.message === "..." / error.message == "..."
+      // Detect: error.message === / == / !== / != "..." (either side, including transform chains)
       BinaryExpression(node: TSESTree.BinaryExpression): void {
-        if (node.operator !== "===" && node.operator !== "==") {
+        const { operator, left, right } = node;
+        if (operator === "===" || operator === "==") {
+          if (
+            isMessageValue(left) &&
+            (isStringLiteralOrTemplate(right) ||
+              right.type !== AST_NODE_TYPES.Identifier ||
+              right.name !== "undefined") &&
+            !(right.type === AST_NODE_TYPES.Literal && right.value === null)
+          ) {
+            context.report({ node, messageId: "directComparison" });
+            return;
+          }
+          if (isMessageValue(right) && isStringLiteralOrTemplate(left)) {
+            context.report({ node, messageId: "directComparison" });
+          }
           return;
         }
-
-        if (
-          node.left.type === AST_NODE_TYPES.MemberExpression &&
-          isMessageAccess(node.left)
-        ) {
-          context.report({ node, messageId: "directComparison" });
+        if (operator === "!==" || operator === "!=") {
+          if (
+            (isMessageValue(left) && isStringLiteralOrTemplate(right)) ||
+            (isMessageValue(right) && isStringLiteralOrTemplate(left))
+          ) {
+            context.report({ node, messageId: "directComparison" });
+          }
         }
       },
     };
@@ -319,6 +394,7 @@ export const noInlineErrorUnionsRule = ESLintUtils.RuleCreator(
           if (key === "parent") {
             continue;
           }
+          // eslint-disable-next-line @reasonabletech/no-double-type-assertion -- ESTree generic child traversal requires dynamic property access
           const value = (node as unknown as Record<string, unknown>)[key];
           if (Array.isArray(value)) {
             for (const item of value) {
