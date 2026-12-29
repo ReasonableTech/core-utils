@@ -11,6 +11,16 @@ import {
   type TSESTree,
 } from "@typescript-eslint/utils";
 import type { Linter } from "eslint";
+import { mergeRuleConfigurations } from "./utils.js";
+import { createStrictTypeSafetyRules } from "./strict-type-safety.js";
+
+export {
+  noInlineObjectTypesRule,
+  noUntypedOptionsBagRule,
+  noDoubleTypeAssertionRule,
+  noPromiseUnknownRule,
+  createStrictTypeSafetyRules,
+} from "./strict-type-safety.js";
 
 /**
  * Configuration options for type safety rules
@@ -139,7 +149,10 @@ export function createNoAnyRules(
 export function createTypeSafetyRules(
   options: TypeSafetyRuleOptions = {},
 ): Linter.RulesRecord {
-  return createNoAnyRules(options);
+  return mergeRuleConfigurations(
+    createNoAnyRules(options),
+    createStrictTypeSafetyRules(),
+  );
 }
 
 /**

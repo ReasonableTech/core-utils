@@ -6,7 +6,7 @@ import { expect } from "vitest";
  * @param alias - Vite resolve alias (array or map) to validate.
  */
 export const expectNoAtAlias = (alias: unknown): void => {
-  if (alias === undefined || alias === null) {
+  if (alias == null) {
     expect(alias).toBeUndefined();
     return;
   }

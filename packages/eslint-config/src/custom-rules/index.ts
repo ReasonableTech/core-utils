@@ -46,7 +46,12 @@ export {
 // Re-export type safety rules
 export {
   noAsAnyRule,
+  noInlineObjectTypesRule,
+  noUntypedOptionsBagRule,
+  noDoubleTypeAssertionRule,
+  noPromiseUnknownRule,
   createNoAnyRules,
+  createStrictTypeSafetyRules,
   createTypeSafetyRules,
   createPlatformTypeSafetyRules,
   type TypeSafetyRuleOptions,
@@ -56,8 +61,12 @@ export {
 export {
   noLinterDisablingRule,
   noBarrelExportsRule,
+  noMixedAsyncPatternsRule,
+  requireEslintDisableReasonRule,
   createBarrelExportRules,
   createAsyncPatternRules,
+  createMixedAsyncPatternsRules,
+  createRequireDisableReasonRules,
   createTerminologyRules,
   createMagicNumbersRules,
   createCodeQualityRules,
@@ -114,6 +123,7 @@ import {
   type TypeSafetyRuleOptions,
 } from "./type-safety.js";
 import { createCodeQualityRules } from "./code-quality.js";
+import { createNullUndefinedChecksRules } from "./null-undefined-checks.js";
 import { mergeRuleConfigurations } from "./utils.js";
 
 /**
@@ -175,12 +185,14 @@ export function createReasonableTechRules(
   );
   const typeSafetyRules = createTypeSafetyRules(typeSafetyOptions);
   const codeQualityRules = createCodeQualityRules();
+  const nullUndefinedRules = createNullUndefinedChecksRules();
 
   return mergeRuleConfigurations(
     errorHandlingRules,
     architecturePatternRules,
     typeSafetyRules,
     codeQualityRules,
+    nullUndefinedRules,
   );
 }
 

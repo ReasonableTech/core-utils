@@ -145,7 +145,7 @@ export function orElse<T, E = Error, F = Error>(
   if (!result.success) {
     return fn(result.error);
   }
-  return result as unknown as Result<T, F>;
+  return ok(result.value);
 }
 
 /**

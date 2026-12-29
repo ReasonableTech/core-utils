@@ -28,6 +28,10 @@ describe("createTypeSafetyRules", () => {
 
     expect(rules).toHaveProperty("@typescript-eslint/no-explicit-any");
     expect(rules).toHaveProperty("@reasonabletech/no-as-any");
+    expect(rules).toHaveProperty("@reasonabletech/no-inline-object-types");
+    expect(rules).toHaveProperty("@reasonabletech/no-untyped-options-bag");
+    expect(rules).toHaveProperty("@reasonabletech/no-double-type-assertion");
+    expect(rules).toHaveProperty("@reasonabletech/no-promise-unknown");
   });
 
   it("should accept custom configuration", () => {

@@ -13,6 +13,9 @@ import type { Linter } from "eslint";
  */
 export const nextjsBuildIgnores = [
   ".next/**",
+  ".open-next/**",
+  ".cloudflare/**",
+  ".wrangler/**",
   "out/**",
   "dist/**",
   "build/**",

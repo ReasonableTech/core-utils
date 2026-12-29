@@ -27,9 +27,8 @@ export async function pipeAsync<T>(
   initial: T,
   fns: ReadonlyArray<(value: T) => T | Promise<T>>,
 ): Promise<T> {
-  // Use reduce with promise chaining to avoid eslint no-await-in-loop
   return await fns.reduce<Promise<T>>(
-    async (promise, fn) => await promise.then(fn),
+    async (promise, fn) => await fn(await promise),
     Promise.resolve(initial),
   );
 }
@@ -55,15 +54,11 @@ export async function runSequentially<T>(
 ): Promise<T[]> {
   const results: T[] = [];
 
-  // Use reduce with promise chaining to avoid eslint no-await-in-loop
-  await fns.reduce<Promise<void>>(
-    async (promise, fn) =>
-      { await promise.then(async () => {
-        const result = await fn();
-        results.push(result);
-      }); },
-    Promise.resolve(),
-  );
+  await fns.reduce<Promise<void>>(async (promise, fn) => {
+    await promise;
+    const result = await fn();
+    results.push(result);
+  }, Promise.resolve());
 
   return results;
 }

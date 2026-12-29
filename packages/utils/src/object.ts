@@ -97,6 +97,7 @@
 export function includeIf<K extends string, V>(
   key: K,
   value: V | undefined,
+  // eslint-disable-next-line @reasonabletech/no-untyped-options-bag -- generic dynamic-key spread helper
 ): Record<string, unknown> {
   return value !== undefined ? { [key]: value } : {};
 }
@@ -144,6 +145,7 @@ export function includeIf<K extends string, V>(
  */
 export function includeIfDefined<T extends Record<string, unknown>>(
   obj: T,
+  // eslint-disable-next-line @reasonabletech/no-untyped-options-bag -- generic dynamic-key spread helper
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
@@ -196,6 +198,7 @@ export function includeIfDefined<T extends Record<string, unknown>>(
  */
 export function omitUndefined<T extends Record<string, unknown>>(
   obj: T,
+  // eslint-disable-next-line @reasonabletech/no-untyped-options-bag -- generic dynamic-key spread helper
 ): Record<string, unknown> {
   return includeIfDefined(obj);
 }
@@ -240,6 +243,7 @@ export function omitUndefined<T extends Record<string, unknown>>(
  */
 export function conditionalProps(
   conditions: Record<string, Record<string, unknown>>,
+  // eslint-disable-next-line @reasonabletech/no-untyped-options-bag -- generic dynamic-key spread helper
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [condition, props] of Object.entries(conditions)) {

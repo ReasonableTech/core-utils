@@ -64,6 +64,10 @@ describe("createPlatformCodeQualityRules", () => {
     const rules = createPlatformCodeQualityRules();
 
     expect(rules).toHaveProperty("@reasonabletech/no-barrel-exports");
+    expect(rules).toHaveProperty("@reasonabletech/no-mixed-async-patterns");
+    expect(rules).toHaveProperty(
+      "@reasonabletech/require-eslint-disable-reason",
+    );
     expect(rules).toHaveProperty("@typescript-eslint/no-misused-promises");
   });
 });

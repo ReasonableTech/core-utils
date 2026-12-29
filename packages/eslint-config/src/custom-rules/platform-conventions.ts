@@ -134,10 +134,14 @@ export const useResultHelpersRule = ESLintUtils.RuleCreator(() => "")({
      * @param node - AST node representing an object expression
      * @returns True if the object looks like a Result type
      */
-    function isResultLikeObject(node: TSESTree.ObjectExpression): {
+    interface ResultLikeObjectCheck {
       isResult: boolean;
       isSuccess: boolean | null;
-    } {
+    }
+
+    function isResultLikeObject(
+      node: TSESTree.ObjectExpression,
+    ): ResultLikeObjectCheck {
       let hasSuccess = false;
       let successValue: boolean | null = null;
       let hasData = false;
