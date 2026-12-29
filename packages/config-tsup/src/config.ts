@@ -6,6 +6,7 @@ import path from "node:path";
 // Local utility to avoid circular dependency with @reasonabletech/utils
 function includeIfDefined<T extends Record<string, unknown>>(
   obj: T,
+  // eslint-disable-next-line @reasonabletech/no-untyped-options-bag -- generic dynamic-key spread helper for tsup/esbuild options
 ): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(obj)) {
@@ -173,9 +174,7 @@ export interface TsupConfigOptions {
  * @param options Configuration options to customize the tsup build
  * @returns Configured tsup build settings
  */
-export function createTsupConfig(
-  options: TsupConfigOptions = {},
-): Options {
+export function createTsupConfig(options: TsupConfigOptions = {}): Options {
   const {
     entry = { index: "src/index.ts" },
     format = ["esm"],
