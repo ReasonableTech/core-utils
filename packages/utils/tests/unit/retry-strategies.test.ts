@@ -18,9 +18,11 @@ describe("retry strategies", () => {
       vi.useFakeTimers();
 
       let settled = false;
-      const sleepPromise = sleep(50).then(() => {
+      const waitForSleep = async (): Promise<void> => {
+        await sleep(50);
         settled = true;
-      });
+      };
+      const sleepPromise = waitForSleep();
 
       await vi.advanceTimersByTimeAsync(49);
       expect(settled).toBe(false);
@@ -48,7 +50,9 @@ describe("retry strategies", () => {
       const transientError = new Error("temporary");
       const operation = vi.fn(async () => await Promise.resolve("done"));
       operation.mockRejectedValueOnce(transientError);
-      const onError = vi.fn(async () => { await Promise.resolve(); });
+      const onError = vi.fn(async () => {
+        await Promise.resolve();
+      });
 
       const result = await retry(operation, {
         maxAttempts: 3,
@@ -84,7 +88,9 @@ describe("retry strategies", () => {
     });
 
     it("should use the default polling retry predicate when none is provided", async () => {
-      const operation = vi.fn(async () => await Promise.resolve("eventually-ready"));
+      const operation = vi.fn(
+        async () => await Promise.resolve("eventually-ready"),
+      );
       operation.mockRejectedValueOnce(new Error("retry once"));
 
       const result = await retryWithPolling(operation, 2, 0);
@@ -150,7 +156,9 @@ describe("retry strategies", () => {
     it("should return failure after exhausting max attempts", async () => {
       const finalError = new Error("still failing");
       const operation = vi.fn(async () => await Promise.reject(finalError));
-      const onError = vi.fn(async () => { await Promise.resolve(); });
+      const onError = vi.fn(async () => {
+        await Promise.resolve();
+      });
 
       const result = await retry(operation, {
         maxAttempts: 2,
