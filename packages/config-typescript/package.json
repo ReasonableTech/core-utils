@@ -21,6 +21,8 @@
   "exports": {
     "./base.json": "./lib/base.json",
     "./app.json": "./lib/app.json",
+    "./compiled-library.json": "./lib/compiled-library.json",
+    "./jit.json": "./lib/jit.json",
     "./library.json": "./lib/library.json",
     "./browser-library.json": "./lib/browser-library.json",
     "./chrome-extension.json": "./lib/chrome-extension.json",
